@@ -809,6 +809,42 @@ expect_ret_specs_(Mod) ->
     ?assertEqual(e, Mod:f(1, 2)),
     ?assertEqual(c, Mod:f(1, 1)).
 
+%% The renamed copy of the original is cached by its object code: mocking the
+%% same module twice reuses it, and a module whose code changed between two
+%% mocks is copied afresh, so passthrough reaches the code that is loaded now.
+backup_copy_follows_the_loaded_code_test() ->
+    Dir = filename:join(filename:basedir(user_cache, "meck_tests"),
+                        integer_to_list(erlang:unique_integer([positive]))),
+    ok = filelib:ensure_dir(filename:join(Dir, "x")),
+    true = code:add_patha(Dir),
+    Load = fun(Answer) ->
+                   Src = filename:join(Dir, "meck_cache_subject.erl"),
+                   ok = file:write_file(Src, io_lib:format(
+                          "-module(meck_cache_subject).~n-export([f/0]).~nf() -> ~p.~n",
+                          [Answer])),
+                   {ok, _} = compile:file(Src, [debug_info, {outdir, Dir}]),
+                   code:purge(meck_cache_subject),
+                   {module, _} = code:load_file(meck_cache_subject)
+           end,
+    try
+        Load(one),
+        [begin
+             ok = meck:new(meck_cache_subject, [passthrough]),
+             ?assertEqual(one, meck_cache_subject:f()),
+             ok = meck:unload(meck_cache_subject)
+         end || _ <- [first, cached]],
+        Load(two),
+        ok = meck:new(meck_cache_subject, [passthrough]),
+        ?assertEqual(two, meck_cache_subject:f()),
+        ok = meck:unload(meck_cache_subject),
+        ?assertEqual(two, meck_cache_subject:f())
+    after
+        code:purge(meck_cache_subject),
+        code:delete(meck_cache_subject),
+        code:del_path(Dir),
+        file:del_dir_r(Dir)
+    end.
+
 %% --- Tests with own setup ----------------------------------------------------
 
 validate_options_test() ->

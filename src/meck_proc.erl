@@ -388,9 +388,7 @@ backup_original(Mod, Passthrough, NoPassCover, EnableOnLoad) ->
         Forms0 = meck_code:abstract_code(meck_code:beam_file(Mod)),
         Forms = meck_code:enable_on_load(Forms0, EnableOnLoad),
         NewName = meck_util:original_name(Mod),
-        CompileOpts = [debug_info | meck_code:compile_options(meck_code:beam_file(Mod))],
-        Renamed = meck_code:rename_module(Forms, Mod, NewName),
-        Binary = meck_code:compile_and_load_forms(Renamed, CompileOpts),
+        Binary = backup_binary(Mod, Forms, NewName, Cover, EnableOnLoad),
 
         %% At this point we care about `Binary' if and only if we want
         %% to recompile it to enable cover on the original module code
@@ -426,6 +424,24 @@ backup_original(Mod, Passthrough, NoPassCover, EnableOnLoad) ->
                 true  -> exit({abstract_code_not_found, Mod});
                 false -> {Cover, no_binary}
             end
+    end.
+
+%% The renamed copy of the original depends only on the original's object
+%% code, so it is compiled once per VM and loaded from a cache after that.
+%% Not cached when the original is cover-compiled.
+backup_binary(Mod, Forms, NewName, Cover, EnableOnLoad) ->
+    Beam = meck_code:beam_file(Mod),
+    Key = {?MODULE, backup, Mod, erlang:md5(Beam), EnableOnLoad},
+    case Cover =:= false andalso persistent_term:get(Key, undefined) of
+        Bin when is_binary(Bin) ->
+            {module, NewName} = code:load_binary(NewName, "", Bin),
+            Bin;
+        _ ->
+            CompileOpts = [debug_info | meck_code:compile_options(Beam)],
+            Renamed = meck_code:rename_module(Forms, Mod, NewName),
+            Bin = meck_code:compile_and_load_forms(Renamed, CompileOpts),
+            Cover =:= false andalso persistent_term:put(Key, Bin),
+            Bin
     end.
 
 -spec get_cover_state(Mod::atom()) ->
